@@ -937,7 +937,7 @@
 				)
 			)
 		)
-		(property "Description" "TP4056 Li-ion charger with DW01A+FS8205 protection"
+		(property "Description" "TP4056 Li-ion charger with DW01A+FS8205 protection, own USB-C socket"
 			(at 0 0 0)
 			(hide yes)
 			(effects
@@ -1033,7 +1033,7 @@
 			)
 		)
 		(pin power_out line
-			(at 15.24 1.27 180)
+			(at 15.24 3.81 180)
 			(length 5.08)
 			(name "OUT+"
 				(effects
@@ -1051,7 +1051,7 @@
 			)
 		)
 		(pin passive line
-			(at 15.24 -1.27 180)
+			(at 15.24 1.27 180)
 			(length 5.08)
 			(name "OUT-"
 				(effects
@@ -1061,6 +1061,42 @@
 				)
 			)
 			(number "6"
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+		)
+		(pin open_collector line
+			(at 15.24 -1.27 180)
+			(length 5.08)
+			(name "CHRG"
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(number "7"
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+		)
+		(pin open_collector line
+			(at 15.24 -3.81 180)
+			(length 5.08)
+			(name "STDBY"
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(number "8"
 				(effects
 					(font
 						(size 1.27 1.27)

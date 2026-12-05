@@ -164,8 +164,9 @@
 #define PIN_SLEEP_BTN   PIN_BTN_B
 
 // ── Battery monitor (M7) ─────────────────────────────────────────────────────
-// Wiring:  BAT+ ──[100k]──┬──> PIN_BATT_ADC        (+ 100nF from that pin to GND)
+// Wiring:  OUT+ ──[100k]──┬──> PIN_BATT_ADC        (+ 100nF from that pin to GND)
 //                         └──[100k]── GND
+// Tap the charger's OUT+, not BAT+, so the divider stops drawing if protection trips.
 // The divider halves the cell so a full 4.2 V lands at 2.1 V, inside ADC1's
 // 11 dB range. 2x100k draws only 21 uA, so it can stay connected permanently.
 // MUST be an ADC1 pin (GPIO 0-4) — ADC2 stops working the moment WiFi is on.
@@ -176,13 +177,23 @@
 #define BATT_DIVIDER_RATIO  2.0f    // (R_top + R_bot) / R_bot  -> 100k/100k = 2.0
 #define BATT_CAL_SCALE      1.00f   // trim: measured_by_multimeter / reported_by_watch
 
-// Optional TRUE USB detection: a second divider off the board's 5V pin.
-//   5V ──[100k]──┬──> PIN_USB_SENSE      └──[100k]── GND     (5.0 V -> 2.5 V)
+// Optional TRUE USB detection: a second divider off the CHARGER's USB input.
+//   VBUS_CHG ──[100k]──┬──> PIN_USB_SENSE   └──[100k]── GND   (5.0 V -> 2.5 V)
+// Tap VBUS_CHG, NOT the board's 5V pin. On the 5V pin it reads 2.50 V with a
+// cable and 2.38 V on battery (4.75 V through D1) — 120 mV apart, inside the
+// C3 ADC's own error. From VBUS_CHG it is 2.50 V vs 0 V.
 // Without it the firmware guesses from cell voltage alone, which cannot tell a
 // just-charged cell from an actively powered one. -1 = not wired.
-#define PIN_USB_SENSE       (-1)    // GPIO 0 or 1 are free ADC1 pins if you add it
+#define PIN_USB_SENSE       (-1)    // GPIO 1 on the Rev B sheet (free ADC1 pin)
 #define USB_DIVIDER_RATIO   2.0f
 #define USB_PRESENT_MV      4000    // 5V rail this high = USB really is plugged in
+
+// Optional exact charge state, from the TP4056's CHRG LED pad through its own
+// 100k/100k divider (R9/R10, marked DNP on the sheet). Do NOT wire the pad
+// straight to a GPIO: when the charger is idle that node floats up toward 5 V
+// through the LED, past the C3's 3.6 V absolute max. Low = charging.
+// Without it, USB_SENSE plus a rising cell voltage is a good enough guess.
+#define PIN_CHG_STAT        (-1)    // GPIO 0 on the Rev B sheet
 
 #define BATT_SAMPLES        16      // ADC reads averaged per measurement (C3 ADC is noisy)
 #define BATT_INTERVAL_MS    10000   // re-measure this often

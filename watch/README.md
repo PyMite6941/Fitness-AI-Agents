@@ -53,6 +53,7 @@ watch-archive/
 | 2 × tactile buttons | navigation | GPIO (active-high) | — |
 | **NEO-6M GPS** *(optional)* | route tracking | UART1 | — |
 | Battery + divider *(optional)* | charge level | ADC1 | — |
+| **TP4056 + AO3401A + MT3608** *(optional)* | charge / power path / boost | — | — |
 
 All I2C devices share **one two-wire bus** — critical on the pin-starved C3. You pick
 the display in `config.h` (`DISPLAY_TYPE`): either the SSD1306 OLED *or* the
@@ -72,7 +73,9 @@ LCD1602, wired to the **same** SDA/SCL pins. See [Wiring the LCD1602](#wiring-th
 | **Button B** (Select) | 5 | Single tap → home; double tap → display mute (vitals keep running). |
 | **GPS RX** | 6 | Any GPIO works as UART via the C3 matrix. |
 | **GPS TX** | — | Needs a free pin once GPS lands (0, 1, 2, or 10). |
-| **Battery ADC** | 3 | Must be **ADC1** (GPIO 0–4); ADC2 is unusable with Wi-Fi on. |
+| **Battery ADC** | 3 | Must be **ADC1** (GPIO 0–4); ADC2 is unusable with Wi-Fi on. Divider off the charger's `OUT+`. |
+| **USB sense** *(optional)* | 1 | Divider off the charger's USB input — **not** the 5 V pin, where cable and battery are only 120 mV apart. ADC1. |
+| **Charge status** *(optional)* | 0 | Divided-down TP4056 `CHRG` pad. Low = charging. Drawn DNP on the schematic. |
 | Vibration | −1 | Disabled (not wired). |
 | Serial / USB debug | 20/21 | Reserved by USB-serial; left free. |
 
@@ -88,7 +91,7 @@ a magnetometer) are unused.
 - **Usable GPIOs:** 0–10, 20, 21 (GPIO 20/21 are USB-serial — keep for debug).
 - **Strapping pins: 2, 8, 9.** Don't let them be driven LOW *at reset*. I2C is fine (pulled up); **never put a button on 2/8/9** (a press during reset = wrong boot mode).
 - **ADC:** only **ADC1 = GPIO 0–4** works while Wi-Fi is on. Battery sense must live there.
-- **Free pins after this map:** 0, 1, 2, 9, 10 — room for extra buttons, a buzzer, GPS, or a charge-status line.
+- **Free pins after this map:** 2, 9, 10 — room for extra buttons, a buzzer, or GPS. (0 and 1 are spoken for by the Rev B power sheet's USB-sense and charge-status dividers; both are still `-1` in `config.h` until those are soldered.)
 
 **To change wiring:** edit `config.h` only. Every GPIO is `#define`d there; the rest of the
 firmware never hard-codes a pin. Set any optional pin to `-1` to disable it.
@@ -349,7 +352,7 @@ slows edges and buys nothing.
 > the hardware is not built yet.
 
 
-A LiPo's 4.2 V exceeds the ADC's range, so halve it: `BAT+ → 100 kΩ → GPIO 3 → 100 kΩ → GND`,
+A LiPo's 4.2 V exceeds the ADC's range, so halve it: `OUT+ → 100 kΩ → GPIO 3 → 100 kΩ → GND`,
 giving 2.1 V at full charge, inside ADC1's 11 dB range. That pair draws 21 µA continuously
 (`4.2 V / 200 kΩ`) — negligible next to the ~45 mA below, and low enough to leave permanently
 connected. Add 100 nF from GPIO 3 to GND to steady the reading. Must be **ADC1 (GPIO 0–4)**;
@@ -378,45 +381,50 @@ browning out the LDO.
 
 ## Powering the board from a battery
 
-The SuperMini has **no onboard charger** and, critically, its **5 V pin is wired straight to
-USB VBUS with no OR-ing diode**. Two hard rules follow:
+**Full design, calculations and build order: [POWER.md](POWER.md). Schematic:
+[hardware/](hardware/) (Rev B, ERC clean).** The short version and the two hard rules:
 
-1. **Never power the 5 V pin while the USB-C is plugged in** — the two sources collide and
-   can destroy the board, your battery, or the PC's USB port.
-2. **Never feed a raw Li-ion into the 3 V3 pin** — a full cell is 4.2 V, past the ESP32-C3's
-   3.6 V absolute max. The 3 V3 pin is only safe as an input from a *regulated* 3.3 V source.
+The SuperMini has **no onboard charger** and, critically, its **5 V pin is wired straight
+to USB VBUS with no OR-ing diode you can rely on**. Two rules follow:
 
-The board's own regulator is a **ME6211 LDO (max 500 mA)**, which is exactly what the
-300 mA Wi-Fi TX peaks need — so the simplest battery setup just uses it:
+1. **Never let a second supply meet the 5 V pin without a diode between them.** The two
+   sources collide and can damage the board, the cell, or the host's USB port. In the
+   Rev B design D1 and D3 are that diode, and Q1 guarantees they are never both forward
+   at once.
+2. **Never feed a raw Li-ion into the 3 V3 pin** — a full cell is 4.2 V, past the
+   ESP32-C3's 3.6 V absolute max. The 3 V3 pin is only safe as an input from a
+   *regulated* 3.3 V source, and even then it fights the board's own ME6211.
+
+The board's regulator is a **ME6211 LDO (max 500 mA)**, which covers the 300 mA Wi-Fi TX
+peaks, so the whole watch runs off it. Rev B feeds it like this:
 
 ```
-Li-ion / LiPo 3.7 V (e.g. 500 mAh)
-   │
-   └─ TP4056 charger module (DW01 + FS8205 protection)
-        OUT+  ──► board 5V pin
-        OUT−  ──► board GND
-        charge through the TP4056's own USB port
+Li-ion / LiPo 3.7 V (500-1200 mAh)
+   └─ TP4056 (DW01A + FS8205 protection), charged from its own USB-C
+        OUT+ ─ Q1 P-MOSFET ─ MT3608 boost @5.1 V ─ 1N5819 ─┐
+                  ▲                                         ├─► board 5V pin
+        that same USB-C ──────────────────── 1N5819 ────────┘
 ```
 
-- The TP4056's OUT is the cell itself (3.0–4.2 V) — fine for the 5 V pin's 3.3–6 V input
-  range. Its onboard LDO is fed straight to the 3.3 V rail everything (chip + OLED +
-  MAX30102 + MPU6050) runs off; the ME6211's 500 mA budget covers the whole watch.
-- Charge through the **TP4056's USB port**, never the board's — that keeps rule 1 enforced
-  automatically.
-- **Set the charge current to match the cell.** The TP4056 ships at 1 A (`Rprog` = 1.2 kΩ),
-  too hot for a watch cell. For a 500 mAh cell use ~0.5C ≈ 250 mA → `Rprog ≈ 4.7 kΩ`
-  (`I = 1200 / Rprog`); a 1 A charge into a small cell risks overheating. One catch: both
-  the charger and the board drain the same battery node while USB is plugged in, so a
-  slow-charge cell can't "charge up" and run the watch at full tilt at once — fine for
-  bench work, just don't expect net charging under load.
-- **Caveat:** the ME6211's dropout means the board browns out once the cell drops below
-  ~3.5–3.6 V, wasting the last ~20% of capacity. To use the full cell range you'd instead
-  run the battery through a low-dropout 3.3 V regulator (MCP1700 / HT7333) into the 3 V3
-  pin — but those only source ~250 mA, too weak for Wi-Fi TX, so this path is the better
-  trade for a build that syncs. (An alternative that keeps full range *and* the 500 mA
-  budget: a 5 V boost converter between battery and 5 V pin.)
-- For M7 battery monitoring: the divider above (`BAT+ → 100 kΩ → GPIO 3 → 100 kΩ → GND`,
-  or read straight off the TP4056 OUT+ divider) must live on **ADC1 (GPIO 0–4)**.
+**Q1 is what makes one cable enough.** It is a P-channel MOSFET whose gate is pulled up
+from the charger's USB input, so plugging a cable in turns the battery path off by
+itself: the charger gets the cell to itself and the second Schottky runs the watch from
+the cable. Unplug and the gate falls to ground, the boost starts, and the battery takes
+over. It is a switch that detects USB — just with two resistors instead of a GPIO,
+because a GPIO cannot switch a supply it needs in order to exist. **[POWER.md](POWER.md)
+works through why, and what the GPIOs *are* good for here.**
+
+- The boost costs efficiency (~61 % overall) but recovers the bottom ~20 % of the cell
+  that the ME6211's dropout would otherwise strand. ~7 h on 500 mAh, ~14 h on 1000 mAh.
+- **Set the charge current to match the cell.** The TP4056 ships at 1 A (`Rprog` =
+  1.2 kΩ), too hot for a watch cell. For a 500 mAh cell use ~0.5C ≈ 250 mA →
+  `Rprog ≈ 4.7 kΩ` (`I = 1200 / Rprog`).
+- **Set the MT3608 to 5.10 V on the bench, with nothing on its output, before wiring it
+  in.** These boards ship at an arbitrary setting and can put out up to 28 V.
+- For M7 battery monitoring: the divider above (`OUT+ → 100 kΩ → GPIO 3 → 100 kΩ → GND`)
+  must live on **ADC1 (GPIO 0–4)**. USB detection gets a second divider on **GPIO 1**,
+  tapped from the charger's USB input rather than the 5 V pin — on the 5 V pin the cable
+  and battery cases are only 120 mV apart, inside the ADC's own error.
 
 ---
 
@@ -576,18 +584,33 @@ arduino-cli lib install "U8g2" "SparkFun MAX3010x Pulse and Proximity Sensor Lib
   "Adafruit MPU6050" "Adafruit Unified Sensor" "Adafruit BusIO" "ArduinoJson"
 
 # compile (huge_app = 3 MB app partition; the BLE + HTTPS stacks need it)
-arduino-cli compile --fqbn esp32:esp32:esp32c3:PartitionScheme=huge_app watch/firmware/fitness_watch
+# --build-path is NOT optional here: see the note below.
+mkdir -p /tmp/fw-build
+cp -r watch/firmware/displays /tmp/fw-build/displays
+arduino-cli compile --fqbn esp32:esp32:esp32c3:PartitionScheme=huge_app --build-path /tmp/fw-build watch/firmware/fitness_watch
 
 # flash (replace the port)
 arduino-cli upload  --fqbn esp32:esp32:esp32c3:PartitionScheme=huge_app -p COM5 watch/firmware/fitness_watch
 ```
 
+> **Why `--build-path`.** `config.h` selects a panel with
+> `#include "../displays/<panel>/display_config.h"`, and `arduino-cli` compiles a *copy*
+> of the sketch inside its build directory. `..` then resolves against that directory,
+> not the repo, so the include fails with
+> `fatal error: ../displays/hd44780_2004a/display_config.h: No such file or directory`.
+> The `#line` directives make the error point back at the original `config.h`, which
+> makes it look like a missing file rather than a relocated one. Giving the build a
+> fixed path with a sibling `displays/` copy satisfies the relative include. The
+> permanent fix is to move `displays/` inside `fitness_watch/`, which is a firmware
+> layout call, not a build one. Last verified build: **33 % flash, 12 % RAM**.
+
 ### Schematic
 
 The full circuit — including the automatic USB/battery switchover — is a KiCad
-10 project in **[hardware/](hardware/)**, ERC clean, with PDF/SVG/netlist/BOM in
-`hardware/export/`. The sheet is generated from `hardware/generate_schematic.py`,
-so the netlist and this firmware's `config.h` stay in step.
+10 project in **[hardware/](hardware/)** (Rev B, A2, ERC clean), with PDF/SVG/netlist
+and an orderable BOM in `hardware/export/`. The sheet is generated from
+`hardware/generate_schematic.py`, so the netlist and this firmware's `config.h` stay in
+step; `hardware/regenerate.sh` rebuilds the sheet and every export in one command.
 
 ### No hardware? Run it in the simulator
 
